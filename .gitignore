@@ -5,6 +5,7 @@ tests/koma-pipe
 
 # Application data
 app/progress.dat
+app/bookmarks.dat
 app/contrast.txt
 app/last-error.txt
 

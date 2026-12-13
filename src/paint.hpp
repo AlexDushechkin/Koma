@@ -49,6 +49,13 @@ public:
     void arrow(int x,int y,int d,int n=15,int v=0){
         for(int i=-n;i<=n;++i) rect(x+d*(n/2-abs(i))-2,y+i-2,5,5,v);
     }
+    void ribbon(int x,int y,bool filled,int half=21){
+        for(int i=-half;i<=half;++i){
+            int h=2*half+abs(i)*2/3;
+            rect(x+i,y-half-5,1,h);
+            if(!filled&&abs(i)<=half-5)rect(x+i,y-half,1,h-11,255);
+        }
+    }
     void logo(int x,int y,int s){
         rect(x,y,s,s);
         int g=s/12,b=s*5/8;
@@ -59,7 +66,7 @@ public:
             rect(x+g,y+g+i,(b-2*g)*(s-2*g-i)/(s-2*g),1);
     }
     void text(std::string s,int x,int baseline,int size,int font=Regular,
-              int maxWidth=PanelH,Align align=Left,int ink=0,int paper=255){
+              int maxWidth=PanelH,Align align=Left,int ink=0,int paper=255,bool keepEnd=false){
         std::u32string str;
         try {str=std::wstring_convert<std::codecvt_utf8<char32_t>,char32_t>().from_bytes(s);}
         catch(...){for(unsigned char c:s)str+=c<128?c:0xfffd;}
@@ -73,7 +80,18 @@ public:
         if(n<str.size()){
             int a=glyph(U'…',size,font).advance;
             while(n&&width+a>maxWidth) width-=glyph(str[--n],size,font).advance;
-            str.resize(n);str+=U'…';width+=a;
+            // Chapter numbers often follow a long series name.
+            size_t end=str.size();
+            if(keepEnd){
+                while(n>0&&width>maxWidth/2)width-=glyph(str[--n],size,font).advance;
+                while(end>n){
+                    int advance=glyph(str[end-1],size,font).advance;
+                    if(width+a+advance>maxWidth)break;
+                    width+=advance;
+                    --end;
+                }
+            }
+            str.replace(n,end-n,U"…");width+=a;
         }
         if(align==Center)x-=width/2;
         if(align==Right)x-=width;

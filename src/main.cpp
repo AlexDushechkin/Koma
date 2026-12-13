@@ -1,6 +1,7 @@
 #include "screen.hpp"
 #include "paint.hpp"
 #include "progress.hpp"
+#include "bookmarks.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -58,6 +59,16 @@ class Koma {
     vector<Level> levels;
     vector<File> files;
     Progress progress;
+    Bookmarks bookmarks;
+    bool viewingMarks=false,markError=false;
+    Mark currentMark() const {
+        auto folder=levels.back().path.lexically_relative(levels.front().path);
+        return {folder=="."?"":folder.string(),title,index+1};
+    }
+    void drawBookmarks(){
+        bookmarks.draw(p,W,H);
+        screen.present(false);
+    }
     unique_ptr<Book> book;
     shared_ptr<const Page> page;
     int index=0,turns=0,interval=5;
@@ -66,6 +77,7 @@ class Koma {
     bool prompt=false;
     string upcoming,problem;
     void showMenu(){
+        markError=false;
         time_t now=time(nullptr);
         tm local{};
         char hhmm[6]{};
@@ -160,6 +172,9 @@ class Koma {
         p.rect(0,0,W,H,255);
         p.logo(M,59,75);
         p.text("Koma",164,123,72,Paint::Serif);
+        p.ribbon(W-557,97,false,16);
+        p.text("Bookmarks",W-510,111,36);
+        p.rect(W-241,73,2,49,150);
         p.text("Exit",W-125,111,36,0,300,Paint::Right);
         for(int i=-15;i<=15;i++){
             p.rect(W-83+i,97+i,6,6);p.rect(W-83-i,97+i,6,6);
@@ -225,6 +240,17 @@ class Koma {
         });
         if(here().offset>=int(files.size()))here().offset=0;
     }
+    void readingHeader(){
+        p.rect(0,0,W,162,255);
+        p.arrow(79,81,-1,18);
+        p.text("Files",125,95,39,Paint::Bold);
+        p.text(markError?"Bookmark not saved":title,W/2-80,94,34,0,W-790,Paint::Center,58);
+        p.text(clockText,W-347,94,35,Paint::Bold,146,Paint::Right);
+        p.rect(W-321,58,2,43,145);
+        p.text(battery,W-186,94,35,Paint::Regular,126,Paint::Right);
+        p.ribbon(W-86,81,bookmarks.contains(currentMark()));
+        p.rect(0,159,W,3);
+    }
     void drawPage(bool full,bool overlay=false){
         const int header=162, footer=H-bottomHeight;
         // For menu toggles the middle of the framebuffer stays intact.
@@ -245,14 +271,7 @@ class Koma {
         }
         string number=to_string(index+1)+" / "+to_string(book->count());
         if(menu){
-            p.rect(0,0,W,162,255);
-            p.arrow(79,81,-1,18);
-            p.text("Files",125,95,39,Paint::Bold);
-            p.text(title,W/2,94,34,0,W-760,Paint::Center,58);
-            p.text(clockText,W-225,94,35,Paint::Bold,146,Paint::Right);
-            p.rect(W-199,58,2,43,145);
-            p.text(battery,W-M,94,35,Paint::Regular,126,Paint::Right);
-            p.rect(0,159,W,3);
+            readingHeader();
             p.rect(0,footer,W,140,255);
             p.rect(0,footer,W,3);
             p.arrow(83,H-202-contrastHeight,-1);
@@ -290,7 +309,10 @@ class Koma {
         CONTROL=H-132;
         p.bind(screen.pixels,W,H);
         for(auto& level:levels) level.offset=level.offset/ROWS*ROWS;
-        if(book){
+        if(viewingMarks){
+            bookmarks.resize(W,H);
+            drawBookmarks();
+        }else if(book){
             page=book->get(index,wide);
             drawPage(false);
         }else list();
@@ -355,11 +377,18 @@ class Koma {
         drawPage(full);
     }
     void scroll(int by){
+        if(viewingMarks){bookmarks.scroll(by);drawBookmarks();return;}
         int n=here().offset+ROWS*by;
         if(n<0||n>=int(files.size()))return;
         here().offset=n;notice.clear();list();
     }
     void tap(int x,int y){
+        if(viewingMarks){
+            viewingMarks=bookmarks.tap(x,y,W,H);
+            if(viewingMarks)drawBookmarks();
+            else list();
+            return;
+        }
         if((!book||menu)&&y>=CONTROL-contrastHeight&&y<CONTROL){
             changeContrast(x);
             return;
@@ -371,6 +400,10 @@ class Koma {
                 else {prompt=false;showMenu();drawPage(false,true);}
             }else if(menu&&y<162&&x<315){
                 filesView();
+            }else if(menu&&y<162&&x>=W-165){
+                markError=!bookmarks.toggle(currentMark());
+                readingHeader();
+                screen.present(false,0,162);
             } else if(menu&&y>=CONTROL) changeInterval(x);
             else if(menu&&y<H-bottomHeight){menu=false;drawPage(false,true);}
             else if(x<W*2/5)turn(1);
@@ -381,7 +414,15 @@ class Koma {
         if(y>=CONTROL){changeInterval(x);return;}
         if(!notice.empty()&&y>=FOOT){load();list();return;}
         notice.clear();
-        if(y<165){if(x>W-285)quit=true;return;}
+        if(y<165){
+            if(x>W-241)quit=true;
+            else if(x>=W-620&&x<W-255){
+                viewingMarks=true;
+                bookmarks.show(W,H);
+                drawBookmarks();
+            }
+            return;
+        }
         if(y<TOP){
             if(levels.size()>1){levels.pop_back();load();list();}
             return;
