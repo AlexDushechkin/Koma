@@ -14,6 +14,7 @@ using namespace std;
 namespace fs=std::filesystem;
 constexpr int TOP=304;
 constexpr int M=64;
+constexpr int CountInk=70;
 struct File {string name;bool dir;string count;};
 
 static string countVolumes(const fs::path& path){
@@ -166,7 +167,7 @@ class Koma {
         bool root=levels.size()==1;
         if(!root) p.arrow(85,232,-1,22);
         p.text(root?"Manga":here().path.filename().string(),root?M:148,250,51,Paint::Bold,1080);
-        p.text(to_string(files.size()),W-M,249,36,0,160,Paint::Right,70);
+        p.text(to_string(files.size()),W-M,249,36,0,160,Paint::Right,CountInk);
         p.rect(M,TOP-4,W-2*M,4);
         for(int r=0;r<ROWS&&here().offset+r<int(files.size());++r){
             auto& f=files[here().offset+r];
@@ -174,9 +175,11 @@ class Koma {
             if(f.dir){
                 p.rect(74,y-20,34,12);p.rect(74,y-13,66,38);
                 if(f.count.empty())f.count=countVolumes(here().path/f.name);
-                p.text(f.count,W-145,y+13,36,0,180,Paint::Right,70);
+                p.text(f.count,W-145,y+13,36,0,180,Paint::Right,CountInk);
                 p.arrow(W-85,y,1);
             } else {
+                if(progress.isRead(here().path/f.name))
+                    p.text("✓",W-85,y+14,44,Paint::Bold,60,Paint::Center,CountInk);
                 p.outline(74,y-25,65,50);
                 p.text("CBZ",107,y+8,22,Paint::Bold,59,Paint::Center);
             }
@@ -292,6 +295,10 @@ class Koma {
             drawPage(false);
         }else list();
     }
+    void checkLastPage(){
+        if(index+1==book->count()&&page->error.empty())
+            progress.markRead(here().path/title);
+    }
     void filesView(){
         bool stored=progress.save(book->identity(),index);
         page.reset();book.reset();menu=prompt=false;load();
@@ -311,6 +318,7 @@ class Koma {
             book=move(candidate);
             page=move(first);
             index=pos;turns=0;menu=prompt=false;
+            checkLastPage();
             auto it=find_if(files.begin(),files.end(),[&](const File& f){return !f.dir&&f.name==title;});
             if(it!=files.end())here().offset=int(it-files.begin())/ROWS*ROWS;
         }catch(const exception& e){
@@ -341,6 +349,7 @@ class Koma {
         if(next<0)return;
         menu=false;index=next;
         page=book->get(index,wide);
+        checkLastPage();
         bool full=++turns>=interval;
         if(full)turns=0;
         drawPage(full);
