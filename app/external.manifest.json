@@ -1,0 +1,8 @@
+{
+  "name": "Koma",
+  "application": "koma",
+  "qtfb": true,
+  "disablesWindowedMode": true,
+  "supportsRotation": true,
+  "aspectRatio": "original"
+}

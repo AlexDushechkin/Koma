@@ -1,0 +1,16 @@
+Koma 0.6
+This software is based in part on the work of the Independent JPEG Group.
+Portions of this software are copyright © 1996-2024 The FreeType Project
+(www.freetype.org). All rights reserved. FreeType is used under the FTL.
+
+The supplied executable links Debian ARM64 builds of libjpeg-turbo, libpng,
+libwebpdecoder, zlib, minizip, FreeType, Brotli, bzip2, the GCC runtime with
+its runtime exception and GNU libc. The unmodified fonts are DejaVu Sans,
+DejaVu Serif Bold and Droid Sans Fallback. See the accompanying copyright
+and license texts. The GNU C Library is used under LGPL 2.1 or later.
+Modification, reverse engineering for debugging such modifications, and
+relinking with a compatible modified library are permitted. All Koma sources
+and the Makefile are included for rebuilding and relinking.
+GNU libc source for the Debian cross build 2.41-11cross1 (glibc 2.41-11)
+https://snapshot.debian.org/package/glibc/2.41-11/
+https://snapshot.debian.org/package/cross-toolchain-base/77/

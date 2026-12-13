@@ -1,0 +1,24 @@
+# Build artifacts
+*.o
+app/koma
+tests/koma-pipe
+
+# Application data
+app/progress.dat
+app/contrast.txt
+app/last-error.txt
+
+# Editor settings
+.zed/
+.vscode/
+
+# Python
+__pycache__/
+*.pyc
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# Release archives
+*.zip
