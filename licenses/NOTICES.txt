@@ -1,4 +1,4 @@
-Koma 0.6
+Koma 0.9.1
 This software is based in part on the work of the Independent JPEG Group.
 Portions of this software are copyright © 1996-2024 The FreeType Project
 (www.freetype.org). All rights reserved. FreeType is used under the FTL.

@@ -1,4 +1,5 @@
 #pragma once
+#include "storage.hpp"
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -59,24 +60,18 @@ public:
         if(!dirty&&it!=positions.end()&&it->second==index+1)return true;
 
         // Replace the previous file only once all records are safely written.
-        char tmp[]="progress.XXXXXX";
-        int fd=mkstemp(tmp);
-        if(fd<0)return false;
-        FILE* out=fdopen(fd,"w");
-        if(!out){close(fd);unlink(tmp);return false;}
-        bool ok=true;
-        for(auto [id,number]:positions){
-            if(id!=key&&std::fprintf(out,"%016" PRIx64 " %d\n",id,number)<0){
-                ok=false;break;
+        if(!replaceFile("progress.dat",[&](FILE* out){
+            for(auto [id,number]:positions){
+                if(id!=key&&std::fprintf(out,"%016" PRIx64 " %d\n",id,number)<0){
+                    return false;
+                }
             }
-        }
-        ok=ok&&std::fprintf(out,"%016" PRIx64 " %d\n",key,index+1)>0;
-        for(auto id:finished){
-            if(std::fprintf(out,"read %016" PRIx64 "\n",id)<0){ok=false;break;}
-        }
-        ok=ok&&std::fflush(out)==0&&fsync(fd)==0;
-        if(std::fclose(out)!=0)ok=false;
-        if(!ok||std::rename(tmp,"progress.dat")!=0){unlink(tmp);return false;}
+            if(std::fprintf(out,"%016" PRIx64 " %d\n",key,index+1)<=0)return false;
+            for(auto id:finished){
+                if(std::fprintf(out,"read %016" PRIx64 "\n",id)<0)return false;
+            }
+            return true;
+        }))return false;
         positions[key]=index+1;
         dirty=false;
         return true;

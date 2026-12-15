@@ -91,7 +91,7 @@ static Raster decode(const Bytes& src,Size size) {
         decoder.read(src,out,size);
         return out;
     }
-    Bytes rgba;
+
     if(!png_sig_cmp(src.data(),0,8)){
         png_image p{}; p.version=PNG_IMAGE_VERSION;
         unique_ptr<png_image,decltype(&png_image_free)> cleanup(&p,png_image_free);
@@ -99,23 +99,43 @@ static Raster decode(const Bytes& src,Size size) {
             throw runtime_error("PNG decoding failed");
         checkSize(p.width,p.height);
         out.w=p.width; out.h=p.height;
-        p.format=PNG_FORMAT_RGBA;
-        rgba.resize(PNG_IMAGE_SIZE(p));
-        if(!png_image_finish_read(&p,nullptr,rgba.data(),0,nullptr))
+        p.format=PNG_FORMAT_GRAY;
+        png_color white{255,255,255};
+        out.data.resize(PNG_IMAGE_SIZE(p));
+        if(!png_image_finish_read(&p,&white,out.data.data(),0,nullptr))
             throw runtime_error("PNG decoding failed");
-    } else {
-        if(!WebPGetInfo(src.data(),src.size(),&out.w,&out.h))
-            throw runtime_error("Unsupported image format");
-        checkSize(out.w,out.h);
-        rgba.resize(size_t(out.w)*out.h*4);
-        if(!WebPDecodeRGBAInto(src.data(),src.size(),rgba.data(),rgba.size(),out.w*4))
-            throw runtime_error("WebP decoding failed");
+        return out;
     }
+    WebPDecoderConfig config{};
+    if(!WebPInitDecoderConfig(&config)||
+       WebPGetFeatures(src.data(),src.size(),&config.input)!=VP8_STATUS_OK)
+        throw runtime_error("Unsupported image format");
+    out.w=config.input.width;
+    out.h=config.input.height;
+    checkSize(out.w,out.h);
+    const double scale=min(double(size.w)/out.w,double(size.h-52)/out.h);
+    if(scale<1){
+        config.options.use_scaling=1;
+        config.options.scaled_width=out.w=max(1,int(round(out.w*scale)));
+        config.options.scaled_height=out.h=max(1,int(round(out.h*scale)));
+    }
+    // Preserve full-range grayscale and composite transparency onto white.
+    const int channels=config.input.has_alpha?4:3;
+    Bytes rgba(size_t(out.w)*out.h*channels);
+    auto& buffer=config.output;
+    buffer.colorspace=channels==4?MODE_RGBA:MODE_RGB;
+    buffer.is_external_memory=1;
+    buffer.u.RGBA.rgba=rgba.data();
+    buffer.u.RGBA.stride=out.w*channels;
+    buffer.u.RGBA.size=rgba.size();
+    unique_ptr<WebPDecBuffer,decltype(&WebPFreeDecBuffer)> cleanup(&buffer,WebPFreeDecBuffer);
+    if(WebPDecode(src.data(),src.size(),&config)!=VP8_STATUS_OK)
+        throw runtime_error("WebP decoding failed");
     out.data.resize(out.w*out.h);
     for(size_t i=0;i<out.data.size();i++){
-        const auto* p=&rgba[i*4];
+        const auto* p=&rgba[i*channels];
         int v=(77*p[0]+150*p[1]+29*p[2]+128)>>8;
-        out.data[i]=255-((255-v)*p[3]+127)/255;
+        out.data[i]=channels==3?v:255-((255-v)*p[3]+127)/255;
     }
     return out;
 }
@@ -148,13 +168,30 @@ struct Filter {
         }
     }
 };
-static Bytes scalePage(const Raster& img,Size size) {
+struct FilterCache {
+    int from=0,to=0;
+    unique_ptr<Filter> filter;
+    const Filter& get(int src,int dst){
+        if(src!=from||dst!=to){
+            filter=make_unique<Filter>(src,dst);
+            from=src;to=dst;
+        }
+        return *filter;
+    }
+};
+static Bytes scalePage(const Raster& img,Size size,FilterCache& horizontal,FilterCache& vertical) {
     const int W=size.w,H=size.h,PAGE_H=H-52;
     double s=min(double(size.w)/img.w,double(size.h-52)/img.h);
     int w=max(1,int(round(img.w*s))), h=max(1,int(round(img.h*s)));
     int left=(W-w)/2, top=(PAGE_H-h)/2;
     Bytes result(W*H,255);
-    Filter fx(img.w,w),fy(img.h,h);
+    if(w==img.w&&h==img.h){
+        for(int y=0;y<h;++y)
+            copy_n(img.data.data()+y*w,w,result.data()+(top+y)*W+left);
+        return result;
+    }
+    const auto& fx=horizontal.get(img.w,w);
+    const auto& fy=vertical.get(img.h,h);
     Bytes tmp(w*img.h);
     for(int y=0;y<img.h;y++){
         auto row=img.data.data()+img.w*y;
@@ -190,6 +227,7 @@ struct Book::Impl {
     int current=-1, direction=1;
     bool stop=false,wide=false;
     map<int,shared_ptr<Page>> cache;
+    exception_ptr failure;
     thread worker;
 
     explicit Impl(const string& path):zip(unzOpen64(path.c_str()),unzClose) {
@@ -256,7 +294,16 @@ struct Book::Impl {
         return bytes;
     }
     // Only the worker touches minizip after indexing, including on rapid reversal.
-    void run(){
+    void run() noexcept {
+        try {preload();}
+        catch(...){
+            lock_guard<mutex> lock(mu);
+            failure=current_exception();
+            cv.notify_all();
+        }
+    }
+    void preload(){
+        FilterCache horizontal,vertical;
         unique_lock<mutex> lock(mu);
         while(!stop){
             int target=-1;
@@ -266,9 +313,27 @@ struct Book::Impl {
             if(target<0){ cv.wait(lock);continue; }
             const bool layout=wide;
             const Size size(layout);
+            // A prefetched page can become the requested page. Keep that work.
+            // Return with the lock held on cancellation for the next iteration.
+            auto obsolete=[&]{
+                lock.lock();
+                if(stop||layout!=wide||abs(target-current)>1||
+                   (target!=current&&!cache.count(current)))return true;
+                lock.unlock();
+                return false;
+            };
             lock.unlock();
             auto page=make_shared<Page>();
-            try {page->pixels=scalePage(decode(extract(pages[target]),size),size);}
+            try {
+                Raster raster;
+                {
+                    auto bytes=extract(pages[target]);
+                    if(obsolete())continue;
+                    raster=decode(bytes,size);
+                }
+                if(obsolete())continue;
+                page->pixels=scalePage(raster,size,horizontal,vertical);
+            }
             catch(const exception& e){page->error=e.what();}
             lock.lock();
             if(layout==wide&&abs(target-current)<=1) cache[target]=move(page);
@@ -292,6 +357,7 @@ shared_ptr<const Page> Book::get(int i,bool wide) {
         else ++it;
     }
     p.cv.notify_all();
-    p.cv.wait(lock,[&]{return p.cache.count(i)>0;});
+    p.cv.wait(lock,[&]{return p.failure||p.cache.count(i)>0;});
+    if(p.failure)rethrow_exception(p.failure);
     return p.cache.at(i);
 }

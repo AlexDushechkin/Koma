@@ -75,6 +75,16 @@ public:
         if(!connectFormat(id,9)&&!connectFormat(id,0))
             throw std::runtime_error("No supported 1404x1872 RGB565 format");
     }
+    // QTFB starts in UI. AppLoad 0.6.0 pauses on every mode request.
+    enum Mode { Content=3, UI=4 };
+private:
+    Mode mode=UI;
+public:
+    void setMode(Mode next){
+        if(mode==next)return;
+        sendPacket({5,{next}});
+        mode=next;
+    }
     ~Screen(){
         if(stopfd>=0)close(stopfd);
         munmap(panel,length);
@@ -133,8 +143,6 @@ public:
                 }
             }
         }
-        // Keep AppLoad's default UI mode. AppLoad 0.6.0 sleeps for one
-        // second on SET_REFRESH_MODE, even if the mode did not change.
         sendPacket({1,{1,left,top,w,h}});
         if(full) sendPacket({6,{}});
     }

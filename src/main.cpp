@@ -1,3 +1,4 @@
+#include "storage.hpp"
 #include "screen.hpp"
 #include "paint.hpp"
 #include "progress.hpp"
@@ -71,7 +72,7 @@ class Koma {
     }
     unique_ptr<Book> book;
     shared_ptr<const Page> page;
-    int index=0,turns=0,interval=5;
+    int index=0,turns=0,interval=0;
     bool menu=false,quit=false;
     string notice,title,clockText,battery;
     bool prompt=false;
@@ -89,8 +90,8 @@ class Koma {
     // Integer tenths keep the slider and the saved value in sync.
     static constexpr array<int,8> presets{8,10,15,20,40,60,100,500};
     static constexpr int contrastHeight=132, bottomHeight=272+contrastHeight;
-    int contrast=10;
-    bool saved=true;
+    int contrast=20;
+    bool saved=true,refreshSaved=true;
     array<uint16_t,256> tones{};
     static string numeric(int value){
         return to_string(value/10)+"."+to_string(value%10);
@@ -134,10 +135,9 @@ class Koma {
         if(n==contrast&&saved)return;
         contrast=n;
         updateTones();
-        ofstream out("contrast.tmp",ios::trunc);
-        out<<numeric(contrast)<<'\n';
-        out.close();
-        saved=out&&rename("contrast.tmp","contrast.txt")==0;
+        saved=replaceFile("contrast.txt",[&](FILE* out){
+            return fprintf(out,"%s\n",numeric(contrast).c_str())>0;
+        });
         if(book)drawPage(false);
         else {
             contrastBar();
@@ -149,29 +149,32 @@ class Koma {
         p.rect(0,CONTROL,W,H-CONTROL,255);
         p.rect(M,CONTROL,W-2*M,2,0);
         p.text("Full refresh",M,H-52,37,Paint::Bold);
-        p.text("every",right+790,H-52,34,0,180,Paint::Right);
-        p.rect(right+875,H-68,39,5,interval==1?175:0);
-        p.text(to_string(interval),right+1010,H-51,43,Paint::Bold,100,Paint::Center);
+        if(!refreshSaved)p.text("Not saved",M,H-18,24);
+        if(interval)p.text("every",right+790,H-52,34,0,180,Paint::Right);
+        p.rect(right+875,H-68,39,5,interval==0?175:0);
+        p.text(interval?to_string(interval):"OFF",right+1010,H-51,43,Paint::Bold,100,Paint::Center);
         int color=interval==30?175:0;
         p.rect(right+1108,H-68,39,5,color);p.rect(right+1125,H-85,5,39,color);
-        p.text(interval==1?"page":"pages",W-M,H-52,34,0,140,Paint::Right);
+        if(interval)p.text(interval==1?"page":"pages",W-M,H-52,34,0,140,Paint::Right);
     }
     void changeInterval(int x){
         x-=W-PanelW;
         if(!((x>=830&&x<960)||(x>=1060&&x<1195)))return;
-        int n=clamp(interval+(x<960?-1:1),1,30);
-        if(n==interval)return;
+        int n=clamp(interval+(x<960?-1:1),0,30);
+        if(n==interval&&refreshSaved)return;
         interval=n;turns=0;
-        ofstream out("refresh.tmp",ios::trunc);
-        out<<interval<<'\n';out.close();
-        if(out) rename("refresh.tmp","refresh.txt");
+        refreshSaved=replaceFile("refresh.txt",[&](FILE* out){
+            return fprintf(out,"%d\n",interval)>0;
+        });
         controls();
         screen.present(false,CONTROL,H-CONTROL);
     }
     void list(){
+        screen.setMode(Screen::UI);
         p.rect(0,0,W,H,255);
         p.logo(M,59,75);
         p.text("Koma",164,123,72,Paint::Serif);
+        p.text("v0.9.1",422,121,32,Paint::Regular,200,Paint::Left,CountInk);
         p.ribbon(W-557,97,false,16);
         p.text("Bookmarks",W-510,111,36);
         p.rect(W-241,73,2,49,150);
@@ -348,7 +351,8 @@ class Koma {
             else{notice=e.what();list();}
             return;
         }
-        drawPage(true);
+        screen.setMode(Screen::Content);
+        drawPage(interval>0);
     }
     void askNext(){
         upcoming.clear();problem.clear();
@@ -372,7 +376,7 @@ class Koma {
         menu=false;index=next;
         page=book->get(index,wide);
         checkLastPage();
-        bool full=++turns>=interval;
+        bool full=interval>0&&++turns>=interval;
         if(full)turns=0;
         drawPage(full);
     }
@@ -444,7 +448,7 @@ public:
         const char* testPath=std::getenv("KOMA_TEST_LIBRARY");
         levels.push_back({testPath&&*testPath?testPath:"/home/root/manga"});
         int n;
-        if(ifstream("refresh.txt")>>n)interval=clamp(n,1,30);
+        if(ifstream("refresh.txt")>>n)interval=clamp(n,0,30);
         float gamma;
         if(ifstream("contrast.txt")>>gamma && gamma>=0.8f && gamma<=50.f)
             contrast=int(lround(gamma*10));

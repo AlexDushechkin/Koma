@@ -1,4 +1,5 @@
 #include "bookmarks.hpp"
+#include "storage.hpp"
 #include <cerrno>
 #include <cstdio>
 #include <fstream>
@@ -16,33 +17,29 @@ string folderName(const Mark& m){return m.folder.empty()?"Manga (root)":m.folder
 Bookmarks::Bookmarks(){
     ifstream in(path);
     if(!in){readable=errno==ENOENT;return;}
+    Marks loaded;
     Mark m;
     while(in>>ws && in.peek()!=EOF){
         if(!(in>>quoted(m.folder)>>quoted(m.file)>>m.page)||m.file.empty()||m.page<1||m.page>50000){
             readable=false;
             return;
         }
-        marks.insert(m);
+        loaded.insert(m);
     }
     readable=!in.bad();
+    if(readable)marks.swap(loaded);
 }
 
 bool Bookmarks::store(Marks& next){
     if(!readable)return false;
-    char tmp[]="bookmarks.XXXXXX";
-    int fd=mkstemp(tmp);
-    if(fd<0)return false;
-    FILE* out=fdopen(fd,"w");
-    if(!out){close(fd);unlink(tmp);return false;}
-    bool ok=true;
-    for(const auto& m:next){
-        ostringstream record;
-        record<<quoted(m.folder)<<' '<<quoted(m.file)<<' '<<m.page<<'\n';
-        if(fputs(record.str().c_str(),out)<0){ok=false;break;}
-    }
-    ok=ok&&fflush(out)==0&&fsync(fd)==0;
-    if(fclose(out)!=0)ok=false;
-    if(!ok||rename(tmp,path)!=0){unlink(tmp);return false;}
+    if(!replaceFile(path,[&](FILE* out){
+        for(const auto& m:next){
+            ostringstream record;
+            record<<quoted(m.folder)<<' '<<quoted(m.file)<<' '<<m.page<<'\n';
+            if(fputs(record.str().c_str(),out)<0)return false;
+        }
+        return true;
+    }))return false;
     marks.swap(next);
     return true;
 }

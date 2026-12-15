@@ -7,6 +7,7 @@ tests/koma-pipe
 app/progress.dat
 app/bookmarks.dat
 app/contrast.txt
+app/refresh.txt
 app/last-error.txt
 
 # Editor settings
